@@ -1,0 +1,79 @@
+name: User Form QA Automation
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:
+    inputs:
+      qa_branch:
+        description: 'QA automation branch to run'
+        required: false
+        default: 'main'
+      test_tags:
+        description: 'Cucumber tags to run'
+        required: false
+        default: '@smoke or @regression'
+
+jobs:
+  selenium-cucumber-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout QA automation repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Clone and start Spring Boot application
+        run: |
+          git clone https://github.com/connectadeveloper/User-Form-API.git app-under-test
+          cd app-under-test
+          mvn -B clean package -DskipTests
+          nohup mvn spring-boot:run > ../app.log 2>&1 &
+          cd ..
+
+      - name: Wait for application to be ready
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://localhost:8080/ > /dev/null; then
+              echo "Application is ready"
+              exit 0
+            fi
+            echo "Waiting for app..."
+            sleep 3
+          done
+          echo "Application failed to start"
+          cat app.log
+          exit 1
+
+      - name: Run Selenium Cucumber Tests
+        run: |
+          mvn -B clean test \
+            -DbaseUrl=http://localhost:8080 \
+            -Dbrowser=chrome \
+            -Dheadless=true \
+            -Dcucumber.filter.tags="${{ github.event.inputs.test_tags || '@smoke or @regression' }}"
+
+      - name: Upload Cucumber Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cucumber-reports
+          path: target/cucumber-reports/
+
+      - name: Upload Failure Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshots
+          path: target/screenshots/
